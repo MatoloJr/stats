@@ -137,6 +137,16 @@ unpack() {  # zip dest
     fi
 }
 
+
+# The newest release's version, from the GitHub API ("" if it cannot be read).
+latest_version() {
+    curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+        | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n1
+}
+
+# Pins the release up front so the zip and SHA256SUMS always come from the
+# same one, even if a new release appears while installing.
 release_base() {
     if [ -n "${STATS_RELEASE_BASE:-}" ]; then
         printf '%s' "${STATS_RELEASE_BASE%/}"
@@ -156,6 +166,7 @@ finish_message() {
     else
         say "Stats is installed and enabled. Log out and back in once (GNOME on Wayland only loads new extensions at login)."
     fi
+    [ -n "${INSTALLING:-}" ] && say "Version: ${INSTALLING}    Update later: run the same command again."
     say "Settings: gnome-extensions prefs ${UUID}    Remove: rerun with --uninstall"
 }
 
@@ -180,11 +191,16 @@ install_from_checkout() {
 install_release() {
     preflight curl
     local base work staged
+    if [ -z "${STATS_RELEASE_BASE:-}" ] && [ -z "${STATS_VERSION:-}" ]; then
+        STATS_VERSION=$(latest_version)
+    fi
+    INSTALLING="${STATS_VERSION:-latest}"
     base=$(release_base)
     work=$(mktemp -d)
     # shellcheck disable=SC2064
     trap "rm -rf '$work'" EXIT
 
+    say "Installing Stats ${INSTALLING}"
     bar 1 "Downloading ${base}/${ZIP_NAME}"
     curl -fsSL --retry 3 "${base}/${ZIP_NAME}" -o "$work/stats.zip" \
         || die "download failed. Check your connection, or that release ${STATS_VERSION:-latest} exists at https://github.com/${REPO}/releases"

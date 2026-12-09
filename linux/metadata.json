@@ -6,5 +6,5 @@
     "settings-schema": "org.gnome.shell.extensions.stats",
     "version": 1,
     "url": "https://github.com/MatoloJr/stats",
-    "version-name": "0.1.0"
+    "version-name": "0.2.0"
 }

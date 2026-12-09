@@ -17,6 +17,16 @@ jobs:
           node-version: 22
       - run: node shared/check-spec.mjs
       - run: bash scripts/check-version.sh
+      - name: Release version rules
+        run: |
+          check() { got=$(bash scripts/next-version.sh --compute "$1" "$2"); [ "$got" = "$3" ] || { echo "FAIL $1 after '$2': $got, want $3"; exit 1; }; }
+          check 0.2.0 "" 0.2.0
+          check 0.2.0 v0.1.0 0.2.0
+          check 0.2.0 v0.2.0 0.2.1
+          check 0.2.0 v0.2.9 0.2.10
+          check 0.3.0 v0.2.9 0.3.0
+          check 0.2.5 v0.2.1 0.2.5
+          echo "ok: release version rules"
 
   linux:
     name: Linux (GNOME extension)

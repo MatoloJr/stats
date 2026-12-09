@@ -1,20 +1,68 @@
-# Push a tag like v0.2.0 (matching the VERSION file) to publish a release.
-# The installers on the website always fetch the latest non-prerelease.
+# Publishes a release automatically after every successful CI run on main
+# that changed the apps, so the website's one-line installers and download
+# buttons (which always take the latest release) get every update.
+#
+# Versions: VERSION holds MAJOR.MINOR.PATCH. Each release takes the next patch
+# after the latest tag of that MAJOR.MINOR (0.2.0, 0.2.1, ...). Edit VERSION to
+# start a new minor or major. Docs-only changes are not released.
+# "Run workflow" on this action releases the current main by hand.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+# Two quick pushes queue up instead of racing for the same version number.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    # Only commits that passed CI (or a manual run).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - id: pick
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          decision=$(bash scripts/next-version.sh "$SHA")
+          echo "$decision"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          case "$decision" in
+            release\ *)
+              version="${decision#release }"
+              if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+                echo "v$version already exists; nothing to do"
+              else
+                echo "version=$version" >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+          esac
+
   linux:
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/check-version.sh "$GITHUB_REF_NAME"
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - run: bash scripts/stamp-version.sh "${{ needs.version.outputs.version }}"
       - run: node shared/check-spec.mjs
       - run: make -C linux pack
       - uses: actions/upload-artifact@v4
@@ -23,9 +71,15 @@ jobs:
           path: linux/stats@local.shell-extension.zip
 
   windows:
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - run: bash scripts/stamp-version.sh "${{ needs.version.outputs.version }}"
+        shell: bash
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p stats-core
       - run: cargo build --release -p stats-win
@@ -37,7 +91,7 @@ jobs:
             uninstall.ps1
 
   publish:
-    needs: [linux, windows]
+    needs: [version, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -48,13 +102,19 @@ jobs:
         run: |
           mkdir release
           find dist -type f \( -name 'stats.exe' -o -name 'uninstall.ps1' -o -name '*.shell-extension.zip' \) -exec cp {} release/ \;
+          echo "${{ needs.version.outputs.version }}" > release/version.txt
           cd release
-          sha256sum stats.exe uninstall.ps1 stats@local.shell-extension.zip > SHA256SUMS
+          sha256sum stats.exe uninstall.ps1 stats@local.shell-extension.zip version.txt > SHA256SUMS
           cat SHA256SUMS
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ needs.version.outputs.sha }}
         run: |
-          flags=(--generate-notes --title "Stats $GITHUB_REF_NAME")
-          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+          gh release create "v$VERSION" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" \
+            --title "Stats $VERSION" \
+            --generate-notes \
+            --latest

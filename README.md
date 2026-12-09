@@ -44,9 +44,16 @@ Open `index.html` in a browser to work on the site. `.nojekyll` makes Pages serv
 
 ## Releasing
 
-1. Bump the version in `VERSION`, `Cargo.toml` (`[workspace.package]`) and `linux/metadata.json` (`version-name`). `scripts/check-version.sh` confirms they match.
-2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. [`release.yml`](.github/workflows/release.yml) builds `stats@local.shell-extension.zip` and `stats.exe` and writes `SHA256SUMS`. It publishes a GitHub Release with `uninstall.ps1` included. Tags with a `-` (`v0.2.0-rc1`) become pre-releases, which the installers skip.
-4. Pages serves the installers from `main` and they fetch the latest release, so the one-liners pick it up right away.
+Releases are automatic. You do not tag anything.
+
+1. Push to `main`. When **CI** passes, [`release.yml`](.github/workflows/release.yml) checks whether anything in the apps changed since the last release (`core/`, `windows/`, `linux/`, the installers, `Cargo.*`, `VERSION`). Docs-only and website-only pushes are not released.
+2. If something changed, it publishes the next version as a GitHub Release, marked **Latest**, with `stats.exe`, `stats@local.shell-extension.zip`, `uninstall.ps1`, `version.txt` and `SHA256SUMS`. The tag is created for you, and the notes list the commits since the last release.
+3. The one-line installers and the website's download links always take the latest release, so everyone gets the update on their next install or re-run.
+
+**Version numbers.** `VERSION` holds `MAJOR.MINOR.PATCH`. Each release takes the next patch after the latest tag of that `MAJOR.MINOR` (0.2.0, 0.2.1, 0.2.2, …), worked out by [`scripts/next-version.sh`](scripts/next-version.sh) and written into the build by [`scripts/stamp-version.sh`](scripts/stamp-version.sh). To start a new minor or major, edit `VERSION`, `Cargo.toml` (`[workspace.package]`) and `linux/metadata.json` (`version-name`) together. `bash scripts/stamp-version.sh 0.3.0` does all three. The next release then uses it.
+
+**By hand.** Actions › Release › **Run workflow** releases the current `main` (it still skips when nothing changed).
+
+**Check what users get:** `curl -sSL https://github.com/MatoloJr/stats/releases/latest/download/version.txt`.
 
 One-time setup: in the repo's Settings > Pages, set **Source** to **Deploy from a branch**, branch `main`, folder `/ (root)`. The repository must be public: Pages is only free for public repos, and the installers download release files without a token.
