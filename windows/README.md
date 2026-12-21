@@ -111,9 +111,14 @@ None of these need administrator rights.
 cargo test -p stats-core          # logic tests (also run on Linux), including the shared-spec check
 cargo clippy --workspace --all-targets
 cargo build --release -p stats-win
+powershell -ExecutionPolicy Bypass -File windows\tests\settings-e2e.ps1   # click every Settings control
 ```
 
 Run these from the repo root (it is a Cargo workspace).
+
+**Settings check.** `windows\tests\settings-e2e.ps1` clicks every control on the Settings tab of the running Stats and checks both halves of each one: the setting is saved to `config.ini`, and its effect shows (the line moves, the readings stay pinned, a shortcut is held or freed, the Run value appears, Notepad opens…). It then undoes the change. It never moves the mouse: it asks the dashboard for its controls through a test hook (the `StatsDumpHits` window message writes `%TEMP%\stats-hits.json`) and posts clicks to Stats' own windows, so you can keep working. Your `config.ini` is backed up and restored. It prints a PASS / FAIL table and exits non-zero on any failure; CI runs it on every push. `core`'s `every_setting_round_trips` test checks the same controls without a window: whatever Settings saves reads back identically.
+
+**Crash reports.** If Stats ever faults, `stats.log` gets a `fault … at module+offset` line and the call stack as `module+offset` entries. Each release also publishes `stats.pdb`, which turns those offsets into source lines.
 
 - [`../core/src/`](../core/src/) (the `stats_core` library) holds every decision: settings parsing, when to warn, who is to blame, what counts as build output, Temp cleanup, page file rules and bar fitting. It makes no Win32 calls and has unit tests.
 - `windows/src/win/` holds the Win32 side: sensors, the bar, the dashboard, the tray and the fixes.

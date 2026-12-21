@@ -14,6 +14,9 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+# Line tables go to a separate stats.pdb (published with each release), so
+# the module+offset stack Stats logs after a crash can be turned into lines.
+debug = "line-tables-only"
 # Unwinding stays on so a bug in one handler is caught and logged instead of
 # taking the whole monitor down.
 panic = "unwind"

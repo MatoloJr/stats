@@ -88,6 +88,7 @@ jobs:
           name: windows
           path: |
             target/release/stats.exe
+            target/release/stats.pdb
             uninstall.ps1
 
   publish:
@@ -101,7 +102,7 @@ jobs:
       - name: Flatten and checksum
         run: |
           mkdir release
-          find dist -type f \( -name 'stats.exe' -o -name 'uninstall.ps1' -o -name '*.shell-extension.zip' \) -exec cp {} release/ \;
+          find dist -type f \( -name 'stats.exe' -o -name 'stats.pdb' -o -name 'uninstall.ps1' -o -name '*.shell-extension.zip' \) -exec cp {} release/ \;
           echo "${{ needs.version.outputs.version }}" > release/version.txt
           cd release
           sha256sum stats.exe uninstall.ps1 stats@local.shell-extension.zip version.txt > SHA256SUMS

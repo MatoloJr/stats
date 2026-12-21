@@ -50,6 +50,7 @@ export const Dashboard = GObject.registerClass(
          *   openSystemMonitor: (() => void)|null,
          *   closeProgram: (group: object, force: boolean) => void,
          *   scrollTo: (actor: Clutter.Actor) => void,
+         *   later: (callback: () => void) => void,
          * }} actions
          */
         _init(settings, actions) {
@@ -232,9 +233,15 @@ export const Dashboard = GObject.registerClass(
             this._positionControl = makeSegmented(
                 [{label: 'Left', value: 'left'}, {label: 'Right', value: 'right'}],
                 value => {
-                    if (value === 'left' && this._settings.get_int('position-index') === 0)
-                        this._settings.set_int('position-index', 20);
-                    set('position', value);
+                    if (this._settings.get_string('position') === value)
+                        return;
+                    // Changing side rebuilds the indicator that owns this
+                    // menu, so close it and apply after the click returns.
+                    this._actions.later(() => {
+                        if (value === 'left' && this._settings.get_int('position-index') === 0)
+                            this._settings.set_int('position-index', 20);
+                        set('position', value);
+                    });
                 });
             body.add_child(makeControlRow('Top-bar side', 'Where the readings sit next to the clock', this._positionControl.box));
             this._modeControl = makeSegmented(

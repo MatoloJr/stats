@@ -302,35 +302,15 @@ impl Canvas {
     /// Draw `text` with its left edge at `x`, vertically centred in
     /// `top..bottom`. Returns the x just after the text.
     pub fn text(&self, text: &str, x: i32, top: i32, bottom: i32, color: COLORREF) -> i32 {
-        let utf16: Vec<u16> = text.encode_utf16().collect();
         let mut rect = RECT { left: x, top, right: x + 10_000, bottom };
-        unsafe {
-            SetTextColor(self.dc, color);
-            DrawTextW(
-                self.dc,
-                utf16.as_ptr(),
-                utf16.len() as i32,
-                &mut rect,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-        }
+        draw_text(self.dc, text, &mut rect, color, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         x + self.measure(text)
     }
 
     /// Text centred in `rect`.
     pub fn text_center(&self, text: &str, rect: RECT, color: COLORREF) {
-        let utf16: Vec<u16> = text.encode_utf16().collect();
         let mut r = rect;
-        unsafe {
-            SetTextColor(self.dc, color);
-            DrawTextW(
-                self.dc,
-                utf16.as_ptr(),
-                utf16.len() as i32,
-                &mut r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-        }
+        draw_text(self.dc, text, &mut r, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
     /// One icon glyph centred in `rect`. Leaves the icon font selected.
@@ -348,18 +328,14 @@ impl Canvas {
 
     /// Text cut with an ellipsis to fit `left..right`.
     pub fn text_clipped(&self, text: &str, left: i32, right: i32, top: i32, bottom: i32, color: COLORREF) {
-        let utf16: Vec<u16> = text.encode_utf16().collect();
         let mut rect = RECT { left, top, right, bottom };
-        unsafe {
-            SetTextColor(self.dc, color);
-            DrawTextW(
-                self.dc,
-                utf16.as_ptr(),
-                utf16.len() as i32,
-                &mut rect,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-            );
-        }
+        draw_text(
+            self.dc,
+            text,
+            &mut rect,
+            color,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
     }
 
     /// Wrapped paragraph inside `rect`; returns the height used.
@@ -416,24 +392,45 @@ impl Drop for Canvas {
     }
 }
 
+/// UTF-16 with a terminating NUL. Never hand Win32 the pointer of an empty
+/// `Vec<u16>`: it is a dangling 0x2, and DrawTextW reads it even when told the
+/// length is 0 (that crashed Stats whenever a row drew empty text).
+fn utf16z(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// DrawTextW that does nothing for empty text.
+fn draw_text(dc: HDC, text: &str, rect: &mut RECT, color: COLORREF, flags: DRAW_TEXT_FORMAT) -> i32 {
+    if text.is_empty() {
+        if flags & DT_CALCRECT != 0 {
+            rect.bottom = rect.top;
+        }
+        return 0;
+    }
+    let buf = utf16z(text);
+    unsafe {
+        SetTextColor(dc, color);
+        DrawTextW(dc, buf.as_ptr(), (buf.len() - 1) as i32, rect, flags)
+    }
+}
+
 pub fn measure(dc: HDC, text: &str) -> i32 {
-    let utf16: Vec<u16> = text.encode_utf16().collect();
+    if text.is_empty() {
+        return 0;
+    }
+    let buf = utf16z(text);
     let mut size: SIZE = unsafe { zeroed() };
-    unsafe { GetTextExtentPoint32W(dc, utf16.as_ptr(), utf16.len() as i32, &mut size) };
+    unsafe { GetTextExtentPoint32W(dc, buf.as_ptr(), (buf.len() - 1) as i32, &mut size) };
     size.cx
 }
 
 pub fn paragraph(dc: HDC, text: &str, rect: RECT, color: COLORREF, measure_only: bool) -> i32 {
-    let utf16: Vec<u16> = text.encode_utf16().collect();
     let mut r = rect;
-    unsafe {
-        SetTextColor(dc, color);
-        let mut flags = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX;
-        if measure_only {
-            flags |= DT_CALCRECT;
-        }
-        DrawTextW(dc, utf16.as_ptr(), utf16.len() as i32, &mut r, flags);
+    let mut flags = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX;
+    if measure_only {
+        flags |= DT_CALCRECT;
     }
+    draw_text(dc, text, &mut r, color, flags);
     r.bottom - r.top
 }
 

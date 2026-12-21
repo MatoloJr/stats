@@ -113,7 +113,7 @@ pub fn rows(app: &App) -> Vec<Row> {
             c.bar_show_speeds,
             Control::ShowSpeeds,
         ));
-        out.push(step("bar-opacity", "How solid the frosted background of the readings is"));
+        out.push(step("bar-opacity", "How solid the background of the readings is"));
         out.push(Row::Chips {
             label: "Readings shown".into(),
             items: Metric::ALL
@@ -121,6 +121,21 @@ pub fn rows(app: &App) -> Vec<Row> {
                 .map(|&m| (metric_label(m).to_string(), c.bar_metrics.contains(&m), Control::Metric(m)))
                 .collect(),
         });
+        // A reading this PC cannot provide is left off the strip even when
+        // chosen; say so instead of letting the chip look broken.
+        let mut missing = Vec::new();
+        if c.bar_metrics.contains(&Metric::Temperature) && app.snap.temperature.is_none() {
+            missing.push("Temperature: this PC exposes no thermal sensor to Windows");
+        }
+        if c.bar_metrics.contains(&Metric::Refresh) && !app.sensors.displays.iter().any(|d| d.hz > 1) {
+            missing.push("Refresh rate: the display does not report one");
+        }
+        if !missing.is_empty() {
+            out.push(Row::Note {
+                text: format!("Not shown on this PC. {}.", missing.join(". ")),
+                color: super::draw::MUTED,
+            });
+        }
         out.push(Row::CardEnd);
     }
 
@@ -236,6 +251,12 @@ pub fn rows(app: &App) -> Vec<Row> {
             };
             out.push(Row::Shortcut { command, keys, status, recording: app.dash_state.recording == Some(command) });
         }
+        if app.dash_state.recording.is_some() {
+            out.push(Row::Note {
+                text: "Press the new combination now: Ctrl, Alt or Shift with a letter, digit or F-key. Esc cancels. Windows keeps the Win key for itself; to use it, type the shortcut in config.ini (for example hotkey-dashboard = win+alt+s).".into(),
+                color: super::draw::ACCENT,
+            });
+        }
         out.push(Row::Note {
             text: "Inside the dashboard: Esc closes, 1 and 2 switch tabs, Tab moves between controls and Space presses one.".into(),
             color: super::draw::MUTED,
@@ -309,10 +330,14 @@ pub fn run(control: Control) {
         Control::Close => {
             with_app(dashboard::hide);
         }
-        Control::Tab(tab) => {
+        Control::Tab(_) | Control::Gear => {
             with_app(|app| {
-                // The gear also toggles back to the overview.
-                let tab = if tab == Tab::Settings && app.dash_state.tab == Tab::Settings { Tab::Overview } else { tab };
+                // A tab always selects itself; the gear toggles.
+                let tab = match control {
+                    Control::Tab(tab) => tab,
+                    _ if app.dash_state.tab == Tab::Settings => Tab::Overview,
+                    _ => Tab::Settings,
+                };
                 app.dash_state.tab = tab;
                 app.dash_state.scroll = 0;
                 app.dash_state.focus = None;

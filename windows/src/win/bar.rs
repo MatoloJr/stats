@@ -103,6 +103,15 @@ pub fn create(instance: HINSTANCE) -> Result<HWND, String> {
 /// Frosted glass behind the strip (also sets rounded corners). Call once.
 pub fn enable_glass(app: &mut App) {
     app.strip.glass = super::glass::enable(app.bar);
+    if !app.strip.glass {
+        // No blur on this PC: make the strip a layered window instead, so
+        // "Readings opacity" still sets how solid it is.
+        unsafe {
+            let style = GetWindowLongW(app.bar, GWL_EXSTYLE) as u32;
+            SetWindowLongW(app.bar, GWL_EXSTYLE, (style | WS_EX_LAYERED) as i32);
+        }
+        apply_opacity(app);
+    }
 }
 
 /// How see-through the frosted background is: `bar-opacity` 80..255 maps to
@@ -386,6 +395,9 @@ pub fn animate(app: &mut App, now: u64, _dt: f32) -> bool {
 
 /// Opacity (the frost tint) changed in settings.
 pub fn apply_opacity(app: &App) {
+    if !app.strip.glass {
+        unsafe { SetLayeredWindowAttributes(app.bar, 0, app.config.bar_opacity, LWA_ALPHA) };
+    }
     unsafe { InvalidateRect(app.bar, null(), 0) };
 }
 

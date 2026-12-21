@@ -55,6 +55,7 @@ test: spec
 # Linux defaults against ../shared/defaults.ini (needs node, not gnome-shell).
 spec:
 	node ../shared/check-spec.mjs
+	node tests/settings.test.mjs
 
 # Release zip, built with python3 so CI needs no gnome-shell. The installer
 # compiles the schema on the user's machine.

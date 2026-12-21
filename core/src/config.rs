@@ -491,10 +491,10 @@ impl Config {
                 }
             }
         }
-        // Snap to the step grid from the minimum, so 500 + 250k stays tidy.
-        let raw = current + steps * s.step;
-        let snapped = if steps == 0 { raw } else { min + ((raw - min) as f64 / s.step as f64).round() as i64 * s.step };
-        let value = snapped.clamp(min, max.max(min));
+        // Plain steps from the current value, no snapping to a grid: snapping
+        // made - fail to undo + for a value typed into config.ini (235 + 15
+        // went to 245, then - 15 to 230).
+        let value = (current + steps * s.step).clamp(min, max.max(min));
         if value == current {
             return None;
         }
@@ -695,6 +695,34 @@ mod tests {
         }
     }
 
+    /// Minus always undoes plus, whatever value config.ini held (a value
+    /// typed by hand, or an old default off the step grid).
+    #[test]
+    fn steppers_are_symmetric() {
+        for s in STEPPERS {
+            for start in [s.min + 1, (s.min + s.max) / 2 + 1, s.max - s.step - 1] {
+                // Thresholds keep warning below critical: give them the
+                // widest room, then set the value under test.
+                let mut text = String::new();
+                for name in ["cpu", "memory", "commit", "storage", "gpu"] {
+                    text += &format!("{name}-warning = 1\n{name}-critical = 100\n");
+                }
+                text += "temp-warning = 20\ntemp-critical = 150\n";
+                text += &format!("{} = {start}\n", s.key);
+                let mut c = parse(&text).config;
+                let Some(before) = c.number(s.key) else { continue };
+                if c.step(s.key, 1) == Some(before + s.step) {
+                    c.step(s.key, -1);
+                    assert_eq!(c.number(s.key), Some(before), "{}: - did not undo + from {before}", s.key);
+                }
+            }
+        }
+        // The case that was broken: opacity 235 (step 15, min 80).
+        let mut c = parse("bar-opacity = 235\n").config;
+        assert_eq!(c.step("bar-opacity", 1), Some(250));
+        assert_eq!(c.step("bar-opacity", -1), Some(235));
+    }
+
     #[test]
     fn metric_and_drive_toggles() {
         let mut c = Config::default();
@@ -712,6 +740,81 @@ mod tests {
         let round_trip = parse(&format!("bar-metrics = {}\nstorage-drives = {}\n", c.metrics_text(), c.drives_text()));
         assert_eq!(round_trip.config.bar_metrics, c.bar_metrics);
         assert_eq!(round_trip.config.storage_drives, c.storage_drives);
+    }
+
+    /// Every change the Settings screen can make, saved the way it saves it
+    /// (`set_value` into the file), must read back as exactly the same
+    /// settings. Catches a key or value spelled differently by the writer and
+    /// the parser, which would make a control look like it does nothing.
+    #[test]
+    fn every_setting_round_trips() {
+        fn check(c: &Config, saves: &[(&str, String)], what: &str) {
+            let mut text = DEFAULT_TEXT.to_string();
+            for (key, value) in saves {
+                text = set_value(&text, key, value);
+            }
+            let parsed = parse(&text);
+            assert!(parsed.warnings.is_empty(), "{what}: {:?}", parsed.warnings);
+            assert_eq!(&parsed.config, c, "{what} did not survive config.ini");
+        }
+        let numeric_keys = |c: &Config| -> Vec<(&'static str, String)> {
+            STEPPERS.iter().map(|s| (s.key, c.number(s.key).unwrap().to_string())).collect()
+        };
+
+        // Each stepper, one step each way from its default.
+        for s in STEPPERS {
+            for dir in [1, -1] {
+                let mut c = Config::default();
+                c.step(s.key, dir);
+                check(&c, &numeric_keys(&c), &format!("{} {dir:+}", s.key));
+            }
+        }
+        // Every switch.
+        type Field = fn(&mut Config) -> &mut bool;
+        let toggles: [(&str, Field); 6] = [
+            ("bar-visible", |c| &mut c.bar_visible),
+            ("bar-pinned", |c| &mut c.bar_pinned),
+            ("bar-show-speeds", |c| &mut c.bar_show_speeds),
+            ("hide-when-fullscreen", |c| &mut c.hide_when_fullscreen),
+            ("pressure-notifications", |c| &mut c.pressure_notifications),
+            ("pagefile-check", |c| &mut c.pagefile_check),
+        ];
+        for (key, field) in toggles {
+            let mut c = Config::default();
+            let v = field(&mut c);
+            *v = !*v;
+            let text = v.to_string();
+            check(&c, &[(key, text)], key);
+        }
+        // Choices.
+        for anchor in Anchor::ALL {
+            let c = Config { bar_position: anchor, ..Config::default() };
+            check(&c, &[("bar-position", anchor.key().into())], "bar-position");
+        }
+        let c = Config { temperature_unit: TempUnit::Fahrenheit, ..Config::default() };
+        check(&c, &[("temperature-unit", "fahrenheit".into())], "temperature-unit");
+        // Lists.
+        for metric in Metric::ALL {
+            let mut c = Config::default();
+            c.toggle_metric(metric);
+            check(&c, &[("bar-metrics", c.metrics_text())], &format!("metric {metric:?}"));
+        }
+        let mut c = Config::default();
+        c.toggle_drive("D:");
+        check(&c, &[("storage-drives", c.drives_text())], "storage-drives");
+        let mut c = Config::default();
+        c.scan_roots.push(r"D:\code with spaces".into());
+        check(&c, &[("scan-roots", c.scan_roots_text())], "scan-roots add");
+        c.scan_roots.clear();
+        check(&c, &[("scan-roots", c.scan_roots_text())], "scan-roots empty");
+        // Shortcuts: changed, cleared, restored.
+        for command in Command::ALL {
+            let mut c = Config::default();
+            c.hotkeys[command.index()] = Hotkey::parse("ctrl+shift+f9");
+            check(&c, &[(command.key(), c.hotkey_text(command))], "hotkey change");
+            c.hotkeys[command.index()] = None;
+            check(&c, &[(command.key(), c.hotkey_text(command))], "hotkey clear");
+        }
     }
 
     #[test]

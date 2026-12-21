@@ -96,6 +96,16 @@ export const StatsIndicator = GObject.registerClass(
                     : null,
                 closeProgram: (group, force) => this._confirmClose(group, force),
                 scrollTo: actor => this._scrollTo(actor),
+                later: callback => {
+                    this.menu.close();
+                    // Not tracked in _closeTimers: the callback may destroy
+                    // this indicator, and it must still run afterwards.
+                    const id = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                        callback();
+                        return GLib.SOURCE_REMOVE;
+                    });
+                    GLib.Source.set_name_by_id(id, '[stats] apply setting');
+                },
             });
             this._sampler = new ProcessSampler(groups => {
                 this._groups = groups;

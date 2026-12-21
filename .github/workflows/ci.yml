@@ -82,6 +82,16 @@ jobs:
             }
           }
           exit $bad
+      - name: Click every Settings control (settings-e2e)
+        shell: powershell
+        run: |
+          Start-Process target\release\stats.exe
+          Start-Sleep 5
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\tests\settings-e2e.ps1 -Exe target\release\stats.exe
+          $code = $LASTEXITCODE
+          Get-Process stats -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Content "$env:APPDATA\Stats\stats.log" -Tail 20
+          exit $code
       - name: Install and uninstall from the built files
         shell: powershell
         run: |

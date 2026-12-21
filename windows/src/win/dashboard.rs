@@ -10,6 +10,7 @@
 
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use windows_sys::Win32::Foundation::*;
@@ -68,6 +69,8 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Tab(Tab),
+    /// The gear: Settings, or back to the overview when already there.
+    Gear,
     Position(Anchor),
     Pin,
     Autostart,
@@ -891,9 +894,9 @@ fn paint(app: &mut App, hwnd: HWND) {
                 let size = fonts.px(34);
                 let mut bx = card_r;
                 let mut offset = 0;
-                for (g, control) in [(glyph::CLOSE, Control::Close), (glyph::SETTINGS, Control::Tab(Tab::Settings))] {
+                for (g, control) in [(glyph::CLOSE, Control::Close), (glyph::SETTINGS, Control::Gear)] {
                     let b = RECT { left: bx - size, top: mid - size / 2, right: bx, bottom: mid + size / 2 };
-                    let selected = control == Control::Tab(Tab::Settings) && state.tab == Tab::Settings;
+                    let selected = control == Control::Gear && state.tab == Tab::Settings;
                     if is_hot(offset) || selected {
                         canvas.round_rect(
                             b,
@@ -1467,9 +1470,67 @@ fn key(hwnd: HWND, vk: u32) -> bool {
     true
 }
 
+/// Test hook for `windows/tests/settings-e2e.ps1`: the message id the
+/// harness sends to ask for the clickable controls. Costs nothing otherwise.
+fn dump_message() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(wide("StatsDumpHits").as_ptr()) })
+}
+
+/// A stable name for a hit target, e.g. `Control(Step("poll-interval-ms", 1))`.
+fn hit_id(hit: &Hit) -> String {
+    match hit {
+        Hit::Section(id) => format!("Section({id})"),
+        Hit::Act(action) => format!("Act({})", format!("{action:?}").split(['(', ' ', '{']).next().unwrap_or("")),
+        Hit::Control(c) => format!("Control({c:?})"),
+        Hit::Jump(id) => format!("Jump({id})"),
+    }
+}
+
+/// Write the visible controls to %TEMP%\stats-hits.json.
+fn dump_hits(app: &App, hwnd: HWND) {
+    let esc = |t: &str| t.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut client: RECT = unsafe { zeroed() };
+    unsafe { GetClientRect(hwnd, &mut client) };
+    let s = &app.dash_state;
+    let hits: Vec<String> = s
+        .hits
+        .iter()
+        .enumerate()
+        .map(|(i, (r, hit))| {
+            format!(
+                "{{\"i\":{i},\"l\":{},\"t\":{},\"r\":{},\"b\":{},\"id\":\"{}\"}}",
+                r.left,
+                r.top,
+                r.right,
+                r.bottom,
+                esc(&hit_id(hit))
+            )
+        })
+        .collect();
+    let json = format!(
+        "{{\"tab\":\"{:?}\",\"scroll\":{},\"content\":{},\"height\":{},\"hits\":[{}]}}",
+        s.tab,
+        s.scroll,
+        s.content_height,
+        client.bottom - client.top,
+        hits.join(",")
+    );
+    let path = std::env::temp_dir().join("stats-hits.json");
+    if let Err(e) = std::fs::write(&path, json) {
+        util::log(&format!("could not write {}: {e}", path.display()));
+    }
+}
+
 unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let x = (lparam & 0xFFFF) as i16 as i32;
     let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+    if msg == dump_message() {
+        // Paint first so the list matches what is on screen now.
+        UpdateWindow(hwnd);
+        with_app(|app| dump_hits(app, hwnd));
+        return 0;
+    }
     guarded(hwnd, msg, wparam, lparam, || match msg {
         WM_PAINT => with_app(|app| {
             paint(app, hwnd);
